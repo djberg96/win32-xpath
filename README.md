@@ -45,13 +45,13 @@ no noticeable speedup. Time a typical workload with and without the gem
 to see how much difference it makes.
 
 ## Experimental loader
-To try the Ruby wrapper for `require`, use
+To try the Ruby wrappers for `require` and `require_relative`, use
 
 ```ruby
 require 'win32/xpath/loader'
 ```
 
-This also loads the C extension. The wrapper affects the entire process.
+This also loads the C extension. The wrappers affect the entire process.
 The usual `require 'win32/xpath'` leaves Ruby's loader alone.
 
 Repeated calls such as `require './lib/example'` can be faster. The wrapper
@@ -60,8 +60,13 @@ expands the path and passes the absolute filename to Ruby if the corresponding
 execute the file. The lookup can take longer as more files are loaded.
 
 Feature names such as `require 'json'` and absolute paths pass through
-unchanged with some wrapper overhead. The loader leaves `load` and
-`require_relative` untouched.
+unchanged with some wrapper overhead.
+
+For `require_relative 'example'`, the wrapper expands the path from the
+calling file's directory and passes it to Ruby's original `require`.
+Repeated calls can be faster. The first call still has to read and execute
+the file. A leading `~` stays literal, just as it does in Ruby's
+`require_relative`. The loader leaves `load` untouched.
 
 ## Development
 From a source checkout, run `bundle exec rake` to build the C extension and run
@@ -72,7 +77,7 @@ See the [path benchmarks](bench/RESULTS.md) and the
 After building, run `ruby -Iext -Ilib bench/bench_loader.rb` to time the
 experimental loader. Set `XPATH_BENCH_LOADER=1` when running
 `bench/bench_apps.rb` to compare the C extension alone with the extension
-plus the `require` wrapper.
+plus the wrappers.
 
 ## Known Issues
 * This library does not support drive-current paths for the 2nd argument.

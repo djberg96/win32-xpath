@@ -14,16 +14,17 @@ RSpec.describe 'win32/xpath/loader' do
     end
   end
 
-  it 'wraps require only when requested and preserves its visibility' do
+  it 'wraps both require methods only when requested and preserves their visibility' do
     expect(run_ruby(<<~'RUBY')).to eq(%w[true true true true])
-      methods = -> { [Kernel.instance_method(:require), Kernel.method(:require)] }
+      names = [:require, :require_relative]
+      methods = -> { names.flat_map { |name| [Kernel.instance_method(name), Kernel.method(name)] } }
       original = methods.call
       require 'win32/xpath'
       p methods.call == original
       require 'win32/xpath/loader'
       p methods.call.zip(original).all? { |wrapper, old| wrapper != old }
-      p Kernel.private_method_defined?(:require)
-      p Kernel.respond_to?(:require)
+      p names.all? { |name| Kernel.private_method_defined?(name) }
+      p names.all? { |name| Kernel.respond_to?(name) }
     RUBY
   end
 
@@ -122,12 +123,68 @@ RSpec.describe 'win32/xpath/loader' do
     RUBY
   end
 
-  it 'leaves concurrent, circular and caller-relative loading to Ruby' do
+  it 'resolves each require_relative from its caller even after a directory change' do
+    expect(run_ruby(<<~'RUBY')).to eq(%w[nested true true false false])
+      require 'win32/xpath/loader'
+      Dir.mkdir('lib')
+      Dir.mkdir('lib/sub')
+      File.write('sibling.rb', 'raise "wrong directory"')
+      File.write('lib/sibling.rb', 'puts :nested')
+      File.write('lib/sub/first.rb', 'p Kernel.require_relative "../sibling.rb"')
+      File.write('lib/entry.rb', <<~'ENTRY')
+        Dir.chdir('lib/sub') do
+          p require_relative 'sub/first'
+          p require_relative 'sibling'
+          p Kernel.require_relative File.join(__dir__, 'sibling.rb')
+        end
+      ENTRY
+      require './lib/entry'
+    RUBY
+  end
+
+  it 'keeps tildes literal and accepts path-like arguments to require_relative' do
+    expect(run_ruby(<<~'RUBY')).to eq(%w[true false])
+      require 'win32/xpath/loader'
+      Dir.mkdir('~')
+      File.write('~/literal.rb', 'nil')
+      File.write('entry.rb', <<~'ENTRY')
+        p require_relative '~/literal'
+        path = Object.new
+        def path.to_path = './~/literal.rb'
+        p require_relative path
+      ENTRY
+      require './entry'
+    RUBY
+  end
+
+  it 'matches Ruby for command-line, evaluated and missing caller-relative paths' do
+    expect(run_ruby(<<~'RUBY')).to eq(%w[true true true true])
+      def missing
+        yield
+      rescue LoadError => error
+        [error.path, error.message]
+      end
+      File.write('entry.rb', 'require_relative "absent"')
+      def errors
+        [
+          missing { require_relative 'absent' },
+          missing { eval("require_relative 'absent'") },
+          missing { eval("require_relative 'absent'", binding, 'lib/feature.rb') },
+          missing { require './entry' }
+        ]
+      end
+      original = errors
+      require 'win32/xpath/loader'
+      errors.zip(original).each { |actual, expected| p actual == expected && !actual.nil? }
+    RUBY
+  end
+
+  it 'leaves concurrent and circular loading to Ruby' do
     expect(run_ruby(<<~'RUBY')).to eq(%w[1 1 1])
       require 'win32/xpath/loader'
       Dir.mkdir('lib')
       File.write('lib/a.rb', 'require_relative "b"; $runs = $runs.to_i + 1')
-      File.write('lib/b.rb', 'require "./lib/a"')
+      File.write('lib/b.rb', 'require_relative "a"')
       results = 2.times.map { Thread.new { require './lib/a' } }.map(&:value)
       p results.count(true), results.count(false), $runs
     RUBY

@@ -1,6 +1,11 @@
 ## 2.0.0 - 26-Dec-2026
 * Reworked the C extension to reduce allocations and speed up
   `File.expand_path`. See the [Windows benchmarks](bench/RESULTS.md).
+* Added an experimental loader that can speed up repeated calls to
+  `require_relative 'example'` and `require './lib/example'`. Enable it
+  with `require 'win32/xpath/loader'`. It leaves `load` unchanged.
+* Added [WEBrick benchmarks](bench/RESULTS.md#application-benchmarks) and a
+  [benchmark for the optional loader](bench/bench_loader.rb).
 * Fixed memory leaks and buffer sizing errors when joining long paths
   and expanding `~` and `~user`.
 * Rooted paths now use the drive or UNC share of the supplied base directory.
