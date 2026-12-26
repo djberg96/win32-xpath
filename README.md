@@ -1,5 +1,6 @@
 ## Description
-A custom `File.expand_path` method for Ruby on Windows that's much faster and works better.
+`win32-xpath` replaces Ruby's `File.expand_path` on Windows with a native C
+implementation that also supports `~user` expansion.
 
 ## Installation
 `gem install win32-xpath`
@@ -20,6 +21,22 @@ require 'win32/xpath'
 ## Features
 * Native Windows path expansion.
 * Support for ~user expansion.
+
+## Why it matters
+As I recall, the idea for this gem came from a ruby-talk post about why
+WEBrick was slow on Windows. The surprising part was how much time the
+profiler seemed to attribute to `File.expand_path`.
+
+WEBrick used `File.expand_path` to normalize request paths. In a related
+[2012 ruby-core discussion](https://redmine.ruby-lang.org/issues/6836),
+Luis Lavena described how the cost of expanding paths on Windows also
+added up when Rails loaded hundreds of files at startup.
+
+Even a few microseconds per call can matter in a loop. In our
+[Windows benchmarks](bench/RESULTS.md), expanding `foo/bar` 100,000 times
+took about 1.16 seconds with core Ruby and 42 milliseconds with this gem.
+If `File.expand_path` stands out in your own profile, try timing the same
+workload with and without the gem to see how much time it saves overall.
 
 ## Development
 From a source checkout, run `bundle exec rake` to build the C extension and run
@@ -60,7 +77,7 @@ Park Heesob for encoding advice and help.
 Apache-2.0
 
 ## Copyright
-(C) 2003-2022 Daniel J. Berger, All Rights Reserved
+(C) 2003-2026 Daniel J. Berger, All Rights Reserved
     
 ## Warranty
 This package is provided "as is" and without any express or
