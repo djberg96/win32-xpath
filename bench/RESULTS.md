@@ -1,5 +1,8 @@
 # File.expand_path benchmarks
 
+This report preserves the comparison made before the FFI fallback was removed.
+The current benchmark compares core Ruby with the C extension.
+
 The C extension was fastest on all 13 inputs. Across cases, the median
 speedup was **27.21× over core Ruby** and **30.80× over FFI**. These are
 medians of the per-case ratios. An application's speedup depends on its mix
@@ -36,15 +39,18 @@ the respective time by the C extension's time before rounding.
 | `"café/日本語", "C:/temp"` | 12.158 | 0.687 | 13.092 | 17.71x | 19.06x |
 | `"a" * 1024` | 5.866 | 5.455 | 136.575 | 1.08x | 25.03x |
 
-## Reproduce the comparison
+## Run the benchmarks
 
-From a Windows source checkout with the development dependencies installed, run
+To reproduce the three-way comparison, use a checkout of
+[commit `288ca75`](https://github.com/djberg96/win32-xpath/tree/288ca75fc7163a0196c92ce1a2049ebdad619ca8).
+For the two-way comparison, use the current checkout. From either checkout
+on Windows with the development dependencies installed, run
 
 ```powershell
 bundle exec rake bench
 ```
 
-The task builds the local extension. The [benchmark](bench_win32_xpath.rb) saves
+The task builds the local extension. The [original benchmark](https://github.com/djberg96/win32-xpath/blob/288ca75fc7163a0196c92ce1a2049ebdad619ca8/bench/bench_win32_xpath.rb) saves
 each definition of `File.expand_path` as a bound Ruby method before loading the
 next implementation. It loads the C extension and the FFI file directly, checks
 that the methods are distinct and verifies that their returned paths agree

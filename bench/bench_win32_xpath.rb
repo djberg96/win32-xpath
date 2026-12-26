@@ -19,25 +19,21 @@ cases = {
   'long path' => ['a' * 1024]
 }
 
-# Capture each definition before the next one replaces File.expand_path.
-# Load the extension directly so a missing build cannot silently select FFI.
+# Save Ruby's implementation before loading the local extension.
 core = File.method(:expand_path)
-require_relative '../ext/win32/xpath.so'
+require_relative '../ext/win32/xpath'
 native = File.method(:expand_path)
-require_relative '../lib/win32/xpath/ffi'
-fallback = File.method(:expand_path)
-methods = [core, native, fallback]
-abort 'Expected three distinct implementations' unless methods.uniq.size == 3
+abort 'The extension did not replace File.expand_path' if core == native
+methods = [core, native]
 
 STDOUT.sync = true
-puts "#{RUBY_DESCRIPTION}, ffi #{FFI::VERSION}"
+puts RUBY_DESCRIPTION
 puts "Median microseconds per call over #{rounds} rounds of #{iterations} calls per case"
-puts '| Case | Core Ruby | C | FFI | Core time / C | FFI time / C |'
-puts '|---|---:|---:|---:|---:|---:|'
+puts '| Case | Core Ruby | C | Core time / C |'
+puts '|---|---:|---:|---:|'
 
 cases.each do |label, args|
-  results = methods.map { |method| method.call(*args) }
-  abort "Path results differ for #{label}" unless results.uniq.size == 1
+  abort "Path results differ for #{label}" unless core.call(*args) == native.call(*args)
 
   samples = Array.new(methods.size) { [] }
   methods.each { |method| 100.times { method.call(*args) } }
@@ -52,7 +48,6 @@ cases.each do |label, args|
     end
   end
 
-  ruby_us, c_us, ffi_us = samples.map { |times| times.sort[rounds / 2] }
-  puts format('| %s | %.3f | %.3f | %.3f | %.2fx | %.2fx |',
-              label, ruby_us, c_us, ffi_us, ruby_us / c_us, ffi_us / c_us)
+  ruby_us, c_us = samples.map { |times| times.sort[rounds / 2] }
+  puts format('| %s | %.3f | %.3f | %.2fx |', label, ruby_us, c_us, ruby_us / c_us)
 end

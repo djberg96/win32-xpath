@@ -12,7 +12,6 @@ Gem::Specification.new do |spec|
   spec.files      = Dir['lib/**/*.rb', 'ext/extconf.rb', 'ext/win32/*.c', 'spec/**/*.rb', 'bench/*.rb',
                         'bench/RESULTS.md', 'README.md', 'CHANGES.md', 'LICENSE', 'Rakefile', 'Gemfile']
   spec.cert_chain = Dir['certs/*']
-  spec.add_development_dependency('ffi', '~> 1.15')
   spec.add_development_dependency('rake')
   spec.add_development_dependency('rspec', '~> 3.11')
 

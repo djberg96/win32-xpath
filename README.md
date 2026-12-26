@@ -4,6 +4,9 @@ A custom `File.expand_path` method for Ruby on Windows that's much faster and wo
 ## Installation
 `gem install win32-xpath`
 
+Installation builds the native C extension and requires a Windows C toolchain
+such as RubyInstaller with Devkit.
+
 ## Adding the Trusted Cert
 `gem cert --add <(curl -Ls https://raw.githubusercontent.com/djberg96/win32-xpath/main/certs/djberg96_pub.pem)`
 
@@ -20,9 +23,8 @@ require 'win32/xpath'
 
 ## Development
 From a source checkout, run `bundle exec rake` to build the C extension and run
-the specs. Use `bundle exec rake spec:ffi` to test the optional Ruby FFI fallback.
-Run `bundle exec rake bench` to compare core Ruby, the C extension and the FFI
-fallback. See the [benchmark results and methodology](bench/RESULTS.md).
+the specs. Run `bundle exec rake bench` to compare core Ruby with the C extension.
+See the [historical benchmark results and methodology](bench/RESULTS.md).
 
 ## Known Issues
 * This library does not support drive-current paths for the 2nd argument.

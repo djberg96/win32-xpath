@@ -6,8 +6,6 @@
 * ext/win32/xpath.c
 * Gemfile
 * lib/win32-xpath.rb
-* lib/win32/xpath.rb
-* lib/win32/xpath/ffi.rb
 * LICENSE
 * MANIFEST.md
 * Rakefile

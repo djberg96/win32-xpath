@@ -57,11 +57,4 @@ RSpec::Core::RakeTask.new(:spec => :build) do |t|
   t.rspec_opts = '-Iext'
 end
 
-namespace :spec do
-  desc "Test the optional FFI fallback"
-  RSpec::Core::RakeTask.new(:ffi) do |t|
-    t.rspec_opts = '-Ilib -rwin32/xpath -rwin32/xpath/ffi'
-  end
-end
-
 task :default => :spec
