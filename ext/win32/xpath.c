@@ -1,430 +1,253 @@
 #include <ruby.h>
 #include <ruby/encoding.h>
 #include <windows.h>
-#include <shlwapi.h>
 #include <sddl.h>
-#include <pathcch.h>
+#include <limits.h>
+#include <wchar.h>
 
-#ifdef __MINGW32__
-#define swprintf _snwprintf 
-#endif
+#define REPLACE_FLAGS (ECONV_UNDEF_REPLACE | ECONV_INVALID_REPLACE)
 
-#define MAX_WPATH PATHCCH_MAX_CCH
+/* All capacities include the terminator and count wchar_t units, not bytes.
+ * Keep ordinary paths on the stack. Ruby owns larger temporary allocations
+ * so that an exception during conversion or lookup cannot leak them. */
+typedef struct {
+  wchar_t local[MAX_PATH];
+  wchar_t *data;
+  size_t capacity;
+  volatile VALUE storage;
+} path_buffer;
 
-// Equivalent to raise SystemCallError.new(string, errnum)
-void rb_raise_syserr(const char* msg, DWORD errnum){
-  VALUE v_sys = rb_funcall(rb_eSystemCallError, rb_intern("new"), 2, rb_str_new2(msg), LONG2FIX(errnum));
-  rb_funcall(rb_mKernel, rb_intern("raise"), 1, v_sys);
+static void init_buffer(path_buffer *buf) {
+  buf->data = buf->local;
+  buf->capacity = MAX_PATH;
+  buf->storage = 0;
 }
 
-// Helper function to find user's home directory
-wchar_t* find_user(wchar_t* str){
-  SID* sid;
-  DWORD cbSid, cbDom, cbData, lpType;
-  SID_NAME_USE peUse;
-  LPWSTR str_sid;
-  LONG rv;
-  HKEY phkResult;
-  wchar_t subkey[MAX_WPATH];
-  wchar_t* lpData;
-  wchar_t* dom;
-  wchar_t* ptr;
-  const wchar_t* key_base = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\";
+static void reserve(path_buffer *buf, size_t capacity, size_t keep) {
+  if (capacity <= buf->capacity) return;
+  if (capacity > LONG_MAX / sizeof(wchar_t)) rb_raise(rb_eArgError, "path too long");
 
-  // Read up until first backslash, and preserve the rest for later
-  if (ptr = wcschr(str, L'\\')){
-    ptr++;
-    str[wcscspn(str, L"\\")] = 0;
-  }
-
-  sid = (SID*)ruby_xmalloc(SECURITY_MAX_SID_SIZE);
-  dom = (wchar_t*)ruby_xmalloc(MAX_WPATH);
-
-  cbSid = SECURITY_MAX_SID_SIZE;
-  cbDom = MAX_PATH;
-
-  // Get the user's SID
-  if (!LookupAccountNameW(NULL, str, sid, &cbSid, dom, &cbDom, &peUse)){
-    char* mstr;
-    DWORD length;
-
-    ruby_xfree(sid);
-    ruby_xfree(dom);
-
-    length = WideCharToMultiByte(CP_UTF8, 0, str, -1, NULL, 0, NULL, NULL);
-    mstr = (char*)ruby_xmalloc(length);
-    length = WideCharToMultiByte(CP_UTF8, 0, str, -1, mstr, length, NULL, NULL);
-
-    if (!length){
-      ruby_xfree(str);
-      ruby_xfree(mstr);
-      rb_raise_syserr("WideCharToMultiByte", GetLastError());
-    }
-
-    rb_raise(rb_eArgError, "can't find user '%s'", mstr);
-  }
-
-  ruby_xfree(dom); // Don't need this any more
-    
-  // Get the stringy version of the SID
-  if (!ConvertSidToStringSidW(sid, &str_sid)){
-    ruby_xfree(sid);
-    rb_raise_syserr("ConvertSidToStringSid", GetLastError());
-  }
-
-  ruby_xfree(sid); // Don't need this any more
-
-  // Mash the stringified SID onto our base key
-  if(swprintf(subkey, MAX_WPATH, L"%s%s", key_base, str_sid) < 0){
-    LocalFree(str_sid);
-    rb_raise_syserr("swprintf", GetLastError());
-  }
-
-  LocalFree(str_sid);
-
-  // Get the key handle we need
-  rv = RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey, 0, KEY_QUERY_VALUE, &phkResult);
-
-  if (rv != ERROR_SUCCESS)
-    rb_raise_syserr("RegOpenKeyEx", rv);
-
-  lpData = (wchar_t*)malloc(MAX_WPATH);
-  cbData = MAX_WPATH;
-  lpType = REG_EXPAND_SZ;
-
-  // Finally, get the user's home directory
-  rv = RegQueryValueExW(phkResult, L"ProfileImagePath", NULL, &lpType, (LPBYTE)lpData, &cbData);
-  RegCloseKey(phkResult);
-
-  if (rv != ERROR_SUCCESS){
-    ruby_xfree(lpData);
-    rb_raise(rb_eArgError, "can't find home directory for user %ls", str);
-  }
-
-  // Append any remaining path data that was originally present
-  if (ptr){
-    if (swprintf(lpData, MAX_WPATH, L"%s/%s", lpData, ptr) < 0)
-      rb_raise_syserr("swprintf", GetLastError());
-  }
-  
-  return lpData;
+  VALUE storage;
+  wchar_t *data = rb_alloc_tmp_buffer(&storage, (long)(capacity * sizeof(wchar_t)));
+  if (keep) wmemcpy(data, buf->data, keep);
+  if (buf->storage) rb_free_tmp_buffer(&buf->storage);
+  buf->data = data;
+  buf->capacity = capacity;
+  buf->storage = storage;
 }
 
-/* Helper function to expand tilde into full path. Note that I don't use the
- * PathCchXXX functions here because it's extremely unlikely that a person's
- * home directory exceeds MAX_PATH. In the unlikely even that it does exceed
- * MAX_PATH, an error will be raised.
- */
-wchar_t* expand_tilde(){
-  DWORD size = 0;
-  wchar_t* home = NULL;
-  const wchar_t* env = L"HOME";
+static void release_buffer(path_buffer *buf) {
+  if (buf->storage) rb_free_tmp_buffer(&buf->storage);
+}
 
-  // First, try to get HOME environment variable
-  size = GetEnvironmentVariableW(env, NULL, 0);
+static void win_error(const char *function, DWORD error) {
+  rb_syserr_fail(rb_w32_map_errno(error), function);
+}
 
-  // If that isn't found then try USERPROFILE
-  if(!size){
-    env = L"USERPROFILE"; 
-    size = GetEnvironmentVariableW(env, NULL, 0);
+static void normalize_slashes(wchar_t *path) {
+  for (; *path; path++) {
+    if (*path == L'/') *path = L'\\';
+  }
+}
+
+static int has_drive(const wchar_t *path) {
+  return ((path[0] >= L'A' && path[0] <= L'Z') ||
+          (path[0] >= L'a' && path[0] <= L'z')) && path[1] == L':';
+}
+
+static int is_unc(const wchar_t *path) {
+  return path[0] == L'\\' && path[1] == L'\\';
+}
+
+static VALUE utf8_string(const wchar_t *path) {
+  int size = WideCharToMultiByte(CP_UTF8, 0, path, -1, NULL, 0, NULL, NULL);
+  if (!size) win_error("WideCharToMultiByte", GetLastError());
+
+  VALUE result = rb_utf8_str_new(NULL, size - 1);
+  if (!WideCharToMultiByte(CP_UTF8, 0, path, -1, RSTRING_PTR(result), size, NULL, NULL))
+    win_error("WideCharToMultiByte", GetLastError());
+  return result;
+}
+
+static void read_path(path_buffer *buf, VALUE str) {
+  if (rb_enc_get(str) != rb_utf8_encoding() && !rb_enc_str_asciionly_p(str))
+    str = rb_str_encode(str, rb_enc_from_encoding(rb_utf8_encoding()), REPLACE_FLAGS, Qnil);
+
+  /* The UTF-8 byte count bounds the number of UTF-16 code units. */
+  size_t capacity = (size_t)RSTRING_LEN(str) + 1;
+  reserve(buf, capacity, 0);
+  if (!MultiByteToWideChar(CP_UTF8, 0, StringValueCStr(str), -1, buf->data, (int)capacity))
+    win_error("MultiByteToWideChar", GetLastError());
+  normalize_slashes(buf->data);
+}
+
+/* The suffix lives in a different buffer, so growing base cannot invalidate it. */
+static void append_path(path_buffer *base, const wchar_t *suffix) {
+  size_t len = wcslen(base->data);
+  size_t extra = wcslen(suffix);
+  int separator = len && extra && base->data[len - 1] != L'\\' && suffix[0] != L'\\';
+  reserve(base, len + separator + extra + 1, len);
+  if (separator) base->data[len++] = L'\\';
+  wmemcpy(base->data + len, suffix, extra + 1);
+}
+
+static int read_env(path_buffer *buf, const wchar_t *name) {
+  for (;;) {
+    SetLastError(ERROR_SUCCESS);
+    DWORD size = GetEnvironmentVariableW(name, buf->data, (DWORD)buf->capacity);
+    if (!size) {
+      DWORD error = GetLastError();
+      if (error == ERROR_ENVVAR_NOT_FOUND || error == ERROR_SUCCESS) return 0;
+      win_error("GetEnvironmentVariable", error);
+    }
+    if (size < buf->capacity) return 1;
+    reserve(buf, size, 0);
+  }
+}
+
+static void current_home(path_buffer *home) {
+  if (!read_env(home, L"HOME") && !read_env(home, L"USERPROFILE")) {
+    path_buffer tail;
+    init_buffer(&tail);
+    if (!read_env(home, L"HOMEDRIVE") || !read_env(&tail, L"HOMEPATH"))
+      rb_raise(rb_eArgError, "couldn't find HOME environment -- expanding '~'");
+    append_path(home, tail.data);
+    release_buffer(&tail);
   }
 
-  // If that isn't found the try HOMEDRIVE + HOMEPATH
-  if(!size){
-    DWORD size2;
-    wchar_t* temp;
-    const wchar_t* env2 = L"HOMEPATH";
-    env = L"HOMEDRIVE";
-    HRESULT hr;
-
-    // If neither are found then raise an error
-    size =  GetEnvironmentVariableW(env, NULL, 0);
-    size2 = GetEnvironmentVariableW(env2, NULL, 0);
-
-    if(!size || !size2){
-      if (GetLastError() != ERROR_ENVVAR_NOT_FOUND)
-        rb_raise_syserr("GetEnvironmentVariable", GetLastError());
-      else
-        rb_raise(rb_eArgError, "couldn't find HOME environment -- expanding '~'");
-    }
-
-    home = (wchar_t*)ruby_xmalloc(MAX_WPATH);
-    temp = (wchar_t*)ruby_xmalloc(MAX_WPATH);
-
-    if(!GetEnvironmentVariableW(env, home, size) || !GetEnvironmentVariableW(env2, temp, size2)){
-      ruby_xfree(home);
-      ruby_xfree(temp);
-      rb_raise_syserr("GetEnvironmentVariable", GetLastError());
-    }
-
-    hr = PathCchAppendEx(home, MAX_WPATH, temp, 1);
-
-    if(hr != S_OK){
-      ruby_xfree(home);
-      ruby_xfree(temp);
-      rb_raise_syserr("PathCchAppendEx", hr);
-    }
-
-    ruby_xfree(temp);
-  }
-  else{
-    home = (wchar_t*)ruby_xmalloc(MAX_WPATH);
-    size = GetEnvironmentVariableW(env, home, size);
-
-    if(!size){
-      ruby_xfree(home);
-      rb_raise_syserr("GetEnvironmentVariable", GetLastError());
-    }
-  }
-
-  while(wcsstr(home, L"/"))
-    home[wcscspn(home, L"/")] = L'\\';
-
-  if (PathIsRelativeW(home)) {
-    ruby_xfree(home);
+  normalize_slashes(home->data);
+  if (!has_drive(home->data) && home->data[0] != L'\\')
     rb_raise(rb_eArgError, "non-absolute home");
-  }
+}
 
+static void user_home(path_buffer *home, const wchar_t *user) {
+  BYTE sid[SECURITY_MAX_SID_SIZE];
+  wchar_t domain[MAX_PATH];
+  DWORD sid_size = sizeof(sid), domain_size = MAX_PATH;
+  SID_NAME_USE use;
+  LPWSTR sid_string;
+  wchar_t key[256];
+  const wchar_t *prefix = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\";
+
+  if (!LookupAccountNameW(NULL, user, sid, &sid_size, domain, &domain_size, &use))
+    rb_raise(rb_eArgError, "can't find user '%" PRIsVALUE "'", utf8_string(user));
+  if (!ConvertSidToStringSidW(sid, &sid_string))
+    win_error("ConvertSidToStringSid", GetLastError());
+
+  size_t prefix_len = wcslen(prefix), sid_len = wcslen(sid_string);
+  if (prefix_len + sid_len >= _countof(key)) {
+    LocalFree(sid_string);
+    rb_raise(rb_eArgError, "profile key too long");
+  }
+  wmemcpy(key, prefix, prefix_len);
+  wmemcpy(key + prefix_len, sid_string, sid_len + 1);
+  LocalFree(sid_string);
+
+  /* RegGetValue expands REG_EXPAND_SZ and guarantees a terminated string. */
+  for (;;) {
+    DWORD bytes = (DWORD)(home->capacity * sizeof(wchar_t));
+    LONG error = RegGetValueW(HKEY_LOCAL_MACHINE, key, L"ProfileImagePath",
+                              RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, NULL, home->data, &bytes);
+    if (error == ERROR_SUCCESS) break;
+    if (error != ERROR_MORE_DATA) win_error("RegGetValue", error);
+    reserve(home, bytes / sizeof(wchar_t) + 1, 0);
+  }
+  normalize_slashes(home->data);
+}
+
+static path_buffer *expand_tilde(path_buffer *path, path_buffer *home) {
+  wchar_t *user = path->data + 1;
+  wchar_t *suffix = wcschr(user, L'\\');
+  if (suffix) *suffix++ = L'\0';
+  if (*user) user_home(home, user);
+  else current_home(home);
+  if (suffix) append_path(home, suffix);
   return home;
 }
 
-/*
- * File.expand_path(path, dir = nil)
- *
- * Converts +path+ to an absolute path.
- *
- * This is a custom version of the File.expand_path method for Windows
- * that is much faster than the MRI core method. It also supports "~user"
- * expansion on Windows while the MRI core method does not.
- */
-static VALUE rb_xpath(int argc, VALUE* argv, VALUE self){
-  VALUE v_path, v_path_orig, v_dir_orig;
-  wchar_t* buffer = NULL;
-  wchar_t* ptr = NULL;
-  wchar_t* path = NULL;
-  char* final_path;
-  int length;
-  rb_encoding* path_encoding;
-  rb_econv_t* ec;
-  const int replaceflags = ECONV_UNDEF_REPLACE|ECONV_INVALID_REPLACE;
-
-  rb_scan_args(argc, argv, "11", &v_path_orig, &v_dir_orig);
-
-  if (rb_respond_to(v_path_orig, rb_intern("to_path")))
-    v_path_orig = rb_funcall2(v_path_orig, rb_intern("to_path"), 0, NULL);
-
-  SafeStringValue(v_path_orig);
-
-  if (!NIL_P(v_dir_orig)){
-    if (rb_respond_to(v_dir_orig, rb_intern("to_path")))
-      v_dir_orig = rb_funcall2(v_dir_orig, rb_intern("to_path"), 0, NULL);
-
-    SafeStringValue(v_dir_orig);
+/* A single leading slash uses the drive or UNC share of the base. */
+static void keep_root(wchar_t *base) {
+  if (has_drive(base)) {
+    base[2] = L'\0';
+  } else if (is_unc(base)) {
+    wchar_t *share = wcschr(base + 2, L'\\');
+    wchar_t *end = share ? wcschr(share + 1, L'\\') : NULL;
+    if (end) *end = L'\0';
+  } else {
+    base[0] = L'\0';
   }
-
-  // Short circuit an empty first argument if there's no second argument.
-  if(NUM2LONG(rb_str_length(v_path_orig)) == 0){
-    if(NIL_P(v_dir_orig))
-      return rb_dir_getwd();
-  }
-
-  // Dup and prep string for modification
-  path_encoding = rb_enc_get(v_path_orig);
-
-  if (rb_enc_to_index(path_encoding) == rb_utf8_encindex()){
-    v_path = rb_str_dup(v_path_orig); 
-  }
-  else{
-    ec = rb_econv_open(rb_enc_name(path_encoding), "UTF-8", replaceflags);
-    v_path = rb_econv_str_convert(ec, v_path_orig, ECONV_PARTIAL_INPUT);
-    rb_econv_close(ec);
-  }
-  
-  rb_str_modify_expand(v_path, MAX_WPATH);
-
-  // Make our path a wide string for later functions
-  length = MultiByteToWideChar(CP_UTF8, 0, StringValueCStr(v_path), -1, NULL, 0);
-  path = (wchar_t*)ruby_xmalloc(length * sizeof(wchar_t));
-
-  if(!MultiByteToWideChar(CP_UTF8, 0, StringValueCStr(v_path), -1, path, length)){
-    ruby_xfree(path);
-    rb_raise_syserr("MultibyteToWideChar", GetLastError());
-  }
-
-  // Convert all forward slashes to backslashes to Windows API functions work properly
-  while(wcsstr(path, L"/"))
-    path[wcscspn(path, L"/")] = L'\\';
-
-  // Handle ~ expansion if first character.
-  if ( (ptr = wcschr(path, L'~')) && ((int)(ptr - path) == 0) ){
-    wchar_t* home;
-
-    // Handle both ~/user and ~user syntax
-    if (ptr[1] && ptr[1] != L'\\'){
-      home = find_user(++ptr);
-    }
-    else{
-      HRESULT hr;
-      home = expand_tilde();
-
-      hr = PathCchAppendEx(home, MAX_WPATH, ++ptr, 1);
-
-      if(hr != S_OK){
-        ruby_xfree(home);
-        rb_raise_syserr("PathCchAppendEx", hr);
-      }
-    }
-
-    path = home;
-  }
-
-  // Directory argument is present
-  if (!NIL_P(v_dir_orig)){
-    wchar_t* dir;
-    VALUE v_dir;
-    rb_encoding* dir_encoding;
-    HRESULT hr;
-
-    dir_encoding = rb_enc_get(v_dir_orig);
-
-    // Hooray for encodings
-    if (rb_enc_to_index(dir_encoding) == rb_utf8_encindex()){
-      v_dir = rb_str_dup(v_dir_orig);
-    }
-    else{
-      ec = rb_econv_open(rb_enc_name(dir_encoding), "UTF-8", replaceflags);
-      v_dir = rb_econv_str_convert(ec, v_dir_orig, ECONV_PARTIAL_INPUT);
-      rb_econv_close(ec);
-    }
-
-    // Prep string for modification
-    rb_str_modify_expand(v_dir, MAX_WPATH);
-
-    length = MultiByteToWideChar(CP_UTF8, 0, StringValueCStr(v_dir), -1, NULL, 0);
-    dir = (wchar_t*)ruby_xmalloc(MAX_WPATH * sizeof(wchar_t));
-
-    if (!MultiByteToWideChar(CP_UTF8, 0, StringValueCStr(v_dir), -1, dir, length)){
-      ruby_xfree(dir);
-      rb_raise_syserr("MultibyteToWideChar", GetLastError());
-    }
-
-    while (wcsstr(dir, L"/"))
-      dir[wcscspn(dir, L"/")] = L'\\';
-
-    // Check for tilde in first character
-    if ( (ptr = wcschr(dir, L'~')) && ((int)(ptr - dir) == 0) ){
-      if (ptr[1] && ptr[1] != L'\\'){
-        dir = find_user(++ptr);
-      }
-      else{
-        dir = expand_tilde();
-
-        hr = PathCchAppendEx(dir, MAX_WPATH, ++ptr, 1);
-
-        if(hr != S_OK){
-          ruby_xfree(dir);
-          rb_raise_syserr("PathCchAppendEx", hr);
-        }
-      }
-    }
-
-    if (!wcslen(path))
-      path = dir;
-
-    if (PathIsRelativeW(path)){ 
-      hr = PathCchAppendEx(dir, MAX_WPATH, path, 1);
-
-      if(hr != S_OK){
-        ruby_xfree(dir);
-        rb_raise_syserr("PathCchAppendEx", hr);
-      }
-
-      // Remove leading slashes from relative paths
-      if (dir[0] == L'\\')
-        ++dir;
-
-      path = dir;
-    }
-  }
-  else{
-    if (!wcslen(path)){
-      char* pwd;
-      wchar_t* wpwd;
-
-      // First call, get the length
-      length = GetCurrentDirectoryW(0, NULL);
-      wpwd = (wchar_t*)ruby_xmalloc(length * sizeof(wchar_t));
-
-      length = GetCurrentDirectoryW(length, wpwd);
-
-      if(!length){
-        ruby_xfree(wpwd);
-        rb_raise_syserr("GetCurrentDirectory", GetLastError());
-      }
-
-      // Convert backslashes into forward slashes
-      while(wcsstr(wpwd, L"\\"))
-        wpwd[wcscspn(wpwd, L"\\")] = L'/';
-
-      // Convert string back to multibyte string before returning Ruby object
-      length = WideCharToMultiByte(CP_UTF8, 0, wpwd, -1, NULL, 0, NULL, NULL);
-      pwd = (char*)ruby_xmalloc(length);
-      length = WideCharToMultiByte(CP_UTF8, 0, wpwd, -1, pwd, length, NULL, NULL);
-
-      ruby_xfree(wpwd);
-
-      if (!length){
-        ruby_xfree(pwd);
-        rb_raise_syserr("WideCharToMultiByte", GetLastError());
-      }
-
-      return rb_str_new2(pwd);
-    }
-  }
-
-  // Strip all trailing backslashes
-  while (PathCchRemoveBackslash(path, wcslen(path)+1) == S_OK);
-
-  // First call, get the length
-  length = GetFullPathNameW(path, 0, buffer, NULL);
-  buffer = (wchar_t*)ruby_xmalloc(length * sizeof(wchar_t));
-
-  // Now get the path
-  length = GetFullPathNameW(path, length, buffer, NULL);
-
-  if (!length){
-    ruby_xfree(buffer);
-    rb_raise_syserr("GetFullPathName", GetLastError());
-  }
-
-  // Convert backslashes into forward slashes
-  while(wcsstr(buffer, L"\\"))
-    buffer[wcscspn(buffer, L"\\")] = L'/';
-
-  length = WideCharToMultiByte(CP_UTF8, 0, buffer, -1, NULL, 0, NULL, NULL);
-  final_path = (char*)ruby_xmalloc(length);
-  length = WideCharToMultiByte(CP_UTF8, 0, buffer, -1, final_path, length, NULL, NULL);
-
-  ruby_xfree(buffer);
-
-  if (!length){
-    ruby_xfree(final_path);
-    rb_raise_syserr("WideCharToMultiByte", GetLastError());
-  }
-
-  v_path = rb_str_new(final_path, length - 1); // Don't count null terminator
-
-  if (rb_enc_to_index(path_encoding) != rb_utf8_encindex()){
-    ec = rb_econv_open("UTF-8", rb_enc_name(path_encoding), replaceflags);
-    v_path = rb_econv_str_convert(ec, v_path, ECONV_PARTIAL_INPUT);
-    rb_econv_close(ec);    
-  }
-
-  rb_enc_associate(v_path, path_encoding);
-  
-  return v_path;
 }
 
-void Init_xpath(){
+static VALUE full_path(const wchar_t *path) {
+  path_buffer result;
+  init_buffer(&result);
+  DWORD len;
+  for (;;) {
+    len = GetFullPathNameW(path, (DWORD)result.capacity, result.data, NULL);
+    if (!len) win_error("GetFullPathName", GetLastError());
+    if (len < result.capacity) break;
+    reserve(&result, len, 0);
+  }
+
+  wchar_t *data = result.data;
+  for (DWORD i = 0; i < len; i++) {
+    if (data[i] == L'\\') data[i] = L'/';
+  }
+  DWORD root = has_drive(data) ? 3 : 2;
+  while (len > root && data[len - 1] == L'/') data[--len] = L'\0';
+  while (len > root && data[len - 1] == L'.' && data[len - 2] != L'/')
+    data[--len] = L'\0';
+
+  VALUE str = utf8_string(data);
+  release_buffer(&result);
+  return str;
+}
+
+/* File.expand_path(path, dir = nil) */
+static VALUE rb_xpath(int argc, VALUE *argv, VALUE self) {
+  VALUE path, dir;
+  rb_scan_args(argc, argv, "11", &path, &dir);
+  /* read_path checks for embedded NULs. Avoid rb_get_path's string copy
+   * for the common one-argument call with a UTF-8 string. */
+  if (!NIL_P(dir) || !RB_TYPE_P(path, T_STRING) || rb_enc_get(path) != rb_utf8_encoding())
+    path = rb_get_path(path);
+  if (!NIL_P(dir)) dir = rb_get_path(dir);
+  if (!RSTRING_LEN(path) && !NIL_P(dir)) {
+    path = dir;
+    dir = Qnil;
+  }
+  if (!RSTRING_LEN(path)) return rb_dir_getwd();
+
+  rb_encoding *encoding = rb_enc_get(path);
+  path_buffer name, base, home;
+  init_buffer(&name);
+  init_buffer(&base);
+  init_buffer(&home);
+  read_path(&name, path);
+  path_buffer *input = &name;
+
+  if (name.data[0] == L'~') {
+    input = expand_tilde(&name, &home);
+  } else if (!NIL_P(dir) && RSTRING_LEN(dir) && !has_drive(name.data) && !is_unc(name.data)) {
+    read_path(&base, dir);
+    input = base.data[0] == L'~' ? expand_tilde(&base, &home) : &base;
+    if (name.data[0] == L'\\') keep_root(input->data);
+    append_path(input, name.data);
+  }
+
+  VALUE result = full_path(input->data);
+  release_buffer(&home);
+  release_buffer(&base);
+  release_buffer(&name);
+  if (encoding != rb_utf8_encoding()) {
+    if (rb_enc_asciicompat(encoding) && rb_enc_str_asciionly_p(result))
+      rb_enc_associate(result, encoding);
+    else
+      result = rb_str_encode(result, rb_enc_from_encoding(encoding), REPLACE_FLAGS, Qnil);
+  }
+  return result;
+}
+
+void Init_xpath(void) {
   rb_define_singleton_method(rb_cFile, "expand_path", rb_xpath, -1);
 }

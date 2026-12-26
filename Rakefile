@@ -7,7 +7,6 @@ include RbConfig
 CLEAN.include(
   '**/*.gem',               # Gem files
   '**/*.rbc',               # Rubinius
-  '**/*.lock',              # Bundler
   '**/*.o',                 # C object file
   '**/*.log',               # Ruby extension build log
   '**/Makefile',            # C Makefile
@@ -23,12 +22,12 @@ CLEAN.include(
 make = CONFIG['host_os'] =~ /mingw|cygwin/i ? 'make' : 'nmake'
 
 desc "Build the win32-xpath library"
-task :build => [:clean] do
+task :build do
   require 'devkit' if CONFIG['host_os'] =~ /mingw|cygwin/i
   Dir.chdir('ext') do
     ruby "extconf.rb"
     sh make
-    cp 'xpath.so', 'win32' # For testing
+    cp "xpath.#{CONFIG['DLEXT']}", 'win32' # For testing
   end
 end
 
@@ -41,7 +40,7 @@ namespace :gem do
     Gem::Package.build(spec)
   end
 
-  task "Install the win32-xpath gem"
+  desc "Install the win32-xpath gem"
   task :install => [:create] do
     file = Dir["*.gem"].first
     sh "gem install -l #{file}"
@@ -54,8 +53,8 @@ task :bench => [:build] do
 end
 
 desc "Run the test suite"
-RSpec::Core::RakeTask.new(:spec) do |t|
+RSpec::Core::RakeTask.new(:spec => :build) do |t|
   t.rspec_opts = '-Iext'
 end
 
-task :default => [:build, :spec]
+task :default => :spec

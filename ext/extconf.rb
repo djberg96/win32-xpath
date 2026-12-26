@@ -1,7 +1,4 @@
 require 'mkmf'
 
-have_library('shlwapi')
-have_library('advapi32')
-have_library('pathcch')
-
+abort 'advapi32 is required' unless have_library('advapi32')
 create_makefile('win32/xpath', 'win32')

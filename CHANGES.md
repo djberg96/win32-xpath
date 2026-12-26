@@ -1,3 +1,21 @@
+## 2.0.0 - 26-Dec-2026
+* Reworked the C extension to reduce allocations and speed up
+  `File.expand_path`. See the [Windows benchmarks](bench/RESULTS.md).
+* Added an experimental loader that can speed up repeated calls to
+  `require_relative 'example'` and `require './lib/example'`. Enable it
+  with `require 'win32/xpath/loader'`. It leaves `load` unchanged.
+* Added [WEBrick benchmarks](bench/RESULTS.md#application-benchmarks) and a
+  [benchmark for the optional loader](bench/bench_loader.rb).
+* Fixed memory leaks and buffer sizing errors when joining long paths
+  and expanding `~` and `~user`.
+* Rooted paths now use the drive or UNC share of the supplied base directory.
+  For example, `File.expand_path('/foo', 'D:/bar')` returns `D:/foo`.
+* Absolute paths no longer trigger unnecessary home directory lookups
+  when the base directory starts with `~`.
+* Fixed `~user` expansion for Windows profile paths that contain
+  environment variables.
+* Removed the dependency on the Windows PathCch and Shlwapi libraries.
+
 ## 1.2.0 - 9-Jul-2022
 * Convert tests from test-unit to rspec, and update gemspec and Rakefile accordingly.
 
