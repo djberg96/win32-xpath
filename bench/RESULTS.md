@@ -1,7 +1,8 @@
 # File.expand_path benchmarks
 
-This report preserves the comparison made before the FFI fallback was removed.
-The current benchmark compares core Ruby with the C extension.
+The [application benchmarks](#application-benchmarks) measure WEBrick.
+The method timings below preserve the comparison made before the FFI fallback
+was removed. The current benchmark compares core Ruby with the C extension.
 
 The C extension was fastest on all 13 inputs. Across cases, the median
 speedup was **27.21× over core Ruby** and **30.80× over FFI**. These are
@@ -70,4 +71,70 @@ to adjust the run. For example, in PowerShell
 $env:ITERATIONS = '10000'
 $env:ROUNDS = '3'
 bundle exec rake bench
+```
+
+## Application benchmarks
+
+WEBrick spent **19% less time** serving a nested CSS file in-process with
+the extension. The improvement was consistent across all seven pairs of
+runs. Over a loopback HTTP connection, the median difference fell below
+0.1 ms.
+
+### WEBrick 1.9.2
+
+| Phase | Core Ruby (ms) | C extension (ms) | Path calls |
+|---|---:|---:|---:|
+| Server startup | 180.63 | 182.80 | 56 |
+| HTTP GET `/ping` | 31.715 | 31.647 | 0 |
+| HTTP GET `/assets/css/site.css` | 31.529 | 31.477 | 10 |
+| In-process GET `/ping` | 0.255 | 0.258 | 0 |
+| In-process GET `/assets/css/site.css` | 1.511 | 1.218 | 10 |
+| File handler alone, within the in-process GET | 1.042 | 0.781 | 10 |
+
+The app served a 1,100-byte CSS file through WEBrick's built-in file
+handler. The control route returned `pong`. Neither route called
+`File.expand_path` explicitly. WEBrick made all ten calls while servicing
+the file request.
+
+The HTTP test used five rounds of 100 requests per route and a single
+loopback connection per round. Even the control request took about 32 ms
+on this VM. The in-process test used seven rounds of 1,000 requests per
+route. To isolate the server's work, the second test ran the same
+requests through WEBrick's HTTP parser, dispatch
+and response writer using in-memory streams. The last row times just
+`HTTPServer#service` within that test, excluding parsing and response
+transmission. It is part of the preceding row.
+
+### When a faster method may make little difference
+
+The benefit depends on how much time your application spends calling
+`File.expand_path`. Network latency, database queries or other startup
+work can easily outweigh the time saved. MRI also expands some paths
+directly in C. Those operations bypass the method this gem replaces.
+
+### Method and reproduction
+
+Measured December 26, 2026 with Ruby 3.4.5 (x64) on Windows ARM64.
+The [application benchmark](bench_apps.rb) alternates which implementation
+runs first each round. Each starts in a fresh Ruby process. Startup includes
+loading the extension when enabled and initializing the framework, excluding
+Ruby process launch.
+Each request timing is the median of the per-round means after ten warm-up
+requests per route. Every response must have status 200 and the expected
+content. Separate untimed runs count Ruby-visible calls to
+`File.expand_path` per boot or request. Both implementations had identical
+counts. Ruby's internal C calls are outside the scope of that counter.
+
+Build the extension from the repository root. Run the script with plain
+Ruby so it can load WEBrick as an optional benchmark dependency.
+
+```powershell
+bundle exec rake build
+gem install webrick -v 1.9.2
+$env:ROUNDS = '5'
+$env:REQUESTS = '100'
+ruby bench/bench_apps.rb webrick
+$env:ROUNDS = '7'
+$env:REQUESTS = '1000'
+ruby bench/bench_apps.rb webrick-direct
 ```

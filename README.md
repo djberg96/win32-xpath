@@ -29,19 +29,26 @@ profiler seemed to attribute to `File.expand_path`.
 
 WEBrick used `File.expand_path` to normalize request paths. In a related
 [2012 ruby-core discussion](https://redmine.ruby-lang.org/issues/6836),
-Luis Lavena described how the cost of expanding paths on Windows also
-added up when Rails loaded hundreds of files at startup.
+Luis Lavena described how the cost of expanding paths on Windows could
+also add up when an application loaded hundreds of files at startup.
 
 Even a few microseconds per call can matter in a loop. In our
 [Windows benchmarks](bench/RESULTS.md), expanding `foo/bar` 100,000 times
 took about 1.16 seconds with core Ruby and 42 milliseconds with this gem.
-If `File.expand_path` stands out in your own profile, try timing the same
-workload with and without the gem to see how much time it saves overall.
+
+The gem replaces the Ruby method `File.expand_path`. MRI can also expand
+paths directly in C, including during `require` and `load`. Those calls
+bypass the Ruby method, even if you load the gem before your application.
+
+If your application spends little time in `File.expand_path`, you may see
+no noticeable speedup. Time a typical workload with and without the gem
+to see how much difference it makes.
 
 ## Development
 From a source checkout, run `bundle exec rake` to build the C extension and run
 the specs. Run `bundle exec rake bench` to compare core Ruby with the C extension.
-See the [historical benchmark results and methodology](bench/RESULTS.md).
+See the [path benchmarks](bench/RESULTS.md) and the
+[WEBrick benchmarks](bench/RESULTS.md#application-benchmarks).
 
 ## Known Issues
 * This library does not support drive-current paths for the 2nd argument.

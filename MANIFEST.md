@@ -1,3 +1,4 @@
+* bench/bench_apps.rb
 * bench/bench_win32_xpath.rb
 * bench/RESULTS.md
 * CHANGES.md
