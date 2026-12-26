@@ -21,7 +21,8 @@ require 'win32/xpath'
 ## Development
 From a source checkout, run `bundle exec rake` to build the C extension and run
 the specs. Use `bundle exec rake spec:ffi` to test the optional Ruby FFI fallback.
-Run `bundle exec rake bench` to compare the extension with your Ruby installation.
+Run `bundle exec rake bench` to compare core Ruby, the C extension and the FFI
+fallback. See the [benchmark results and methodology](bench/RESULTS.md).
 
 ## Known Issues
 * This library does not support drive-current paths for the 2nd argument.

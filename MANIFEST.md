@@ -1,4 +1,5 @@
 * bench/bench_win32_xpath.rb
+* bench/RESULTS.md
 * CHANGES.md
 * certs/djberg96_pub.pem
 * ext/extconf.rb
