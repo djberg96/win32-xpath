@@ -1,4 +1,5 @@
 * bench/bench_apps.rb
+* bench/bench_loader.rb
 * bench/bench_win32_xpath.rb
 * bench/RESULTS.md
 * CHANGES.md
@@ -7,9 +8,11 @@
 * ext/win32/xpath.c
 * Gemfile
 * lib/win32-xpath.rb
+* lib/win32/xpath/loader.rb
 * LICENSE
 * MANIFEST.md
 * Rakefile
 * README.md
+* spec/loader_spec.rb
 * spec/win32_xpath_spec.rb
 * win32-xpath.gemspec

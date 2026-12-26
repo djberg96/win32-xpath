@@ -25,9 +25,10 @@ module AppBench
     original = File.method(:expand_path)
     @calls = 0
     start = reading
-    if @native
+    if @mode != 'core'
       require_relative '../ext/win32/xpath'
       abort 'Native extension already loaded' if original == File.method(:expand_path)
+      require_relative '../lib/win32/xpath/loader' if @mode == 'loader'
     end
 
     if @profile
@@ -145,7 +146,8 @@ module AppBench
       @requests.positive? && rounds.positive? && rounds.odd?
 
     if ENV['XPATH_WORKER']
-      @native = ENV['XPATH_WORKER'] == 'native'
+      @mode = ENV['XPATH_WORKER']
+      $LOAD_PATH.unshift(File.expand_path('../ext', __dir__)) if ENV['XPATH_BENCH_LOADER'] == '1'
       @profile = ENV['XPATH_PROFILE'] == '1'
       @results = {}
       app == 'rails' ? rails(root) : webrick(app == 'webrick-direct')
@@ -158,7 +160,8 @@ module AppBench
     require 'rbconfig'
     STDOUT.sync = true
     puts "#{RUBY_DESCRIPTION}, #{rounds} rounds, #{@requests} requests per route"
-    samples = { 'core' => [], 'native' => [] }
+    modes = ENV['XPATH_BENCH_LOADER'] == '1' ? %w[native loader] : %w[core native]
+    samples = modes.to_h { |mode| [mode, []] }
     counts = {}
     # The separate call-count runs also warm the filesystem caches.
     (0..rounds).each do |round|
@@ -177,12 +180,14 @@ module AppBench
       end
     end
 
-    puts '| Phase | Core ms | C ms | Core / C | Core calls | C calls |'
+    labels = { 'core' => 'Core', 'native' => 'C', 'loader' => 'C + loader' }
+    a, b = labels.values_at(*modes)
+    puts "| Phase | #{a} ms | #{b} ms | #{a} / #{b} | #{a} calls | #{b} calls |"
     puts '|---|---:|---:|---:|---:|---:|'
-    counts['core'].each_key do |phase|
-      core, native = samples.values.map { |runs| runs.map { |run| run.fetch(phase) }.sort[rounds / 2] }
-      puts format('| %s | %.4f | %.4f | %.2fx | %g | %g |', phase, core, native,
-                  core / native, *counts.values.map { |count| count.fetch(phase) })
+    counts.fetch(modes.first).each_key do |phase|
+      before, after = samples.values.map { |runs| runs.map { |run| run.fetch(phase) }.sort[rounds / 2] }
+      puts format('| %s | %.4f | %.4f | %.2fx | %g | %g |', phase, before, after,
+                  before / after, *counts.values.map { |count| count.fetch(phase) })
     end
   end
 end

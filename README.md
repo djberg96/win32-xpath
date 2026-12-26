@@ -44,11 +44,35 @@ If your application spends little time in `File.expand_path`, you may see
 no noticeable speedup. Time a typical workload with and without the gem
 to see how much difference it makes.
 
+## Experimental loader
+To try the Ruby wrapper for `require`, use
+
+```ruby
+require 'win32/xpath/loader'
+```
+
+This also loads the C extension. The wrapper affects the entire process.
+The usual `require 'win32/xpath'` leaves Ruby's loader alone.
+
+Repeated calls such as `require './lib/example'` can be faster. The wrapper
+expands the path and passes the absolute filename to Ruby if the corresponding
+`.rb` file is already in `$LOADED_FEATURES`. Ruby still decides whether to
+execute the file. The lookup can take longer as more files are loaded.
+
+Feature names such as `require 'json'` and absolute paths pass through
+unchanged with some wrapper overhead. The loader leaves `load` and
+`require_relative` untouched.
+
 ## Development
 From a source checkout, run `bundle exec rake` to build the C extension and run
 the specs. Run `bundle exec rake bench` to compare core Ruby with the C extension.
 See the [path benchmarks](bench/RESULTS.md) and the
 [WEBrick benchmarks](bench/RESULTS.md#application-benchmarks).
+
+After building, run `ruby -Iext -Ilib bench/bench_loader.rb` to time the
+experimental loader. Set `XPATH_BENCH_LOADER=1` when running
+`bench/bench_apps.rb` to compare the C extension alone with the extension
+plus the `require` wrapper.
 
 ## Known Issues
 * This library does not support drive-current paths for the 2nd argument.
