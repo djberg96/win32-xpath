@@ -23,14 +23,14 @@ require 'win32/xpath'
 * Support for ~user expansion.
 
 ## Why it matters
-As I recall, the idea for this gem came from a ruby-talk post about why
-WEBrick was slow on Windows. The surprising part was how much time the
-profiler seemed to attribute to `File.expand_path`.
+I first noticed the slowdown in my custom test suite, before Luis Lavena's
+[2012 ruby-core post](https://redmine.ruby-lang.org/issues/6836). The tests
+for `File.expand_path` were unusually slow on Windows, so I decided to rewrite
+the method. While I was at it, I added support for `~user`.
 
-WEBrick used `File.expand_path` to normalize request paths. In a related
-[2012 ruby-core discussion](https://redmine.ruby-lang.org/issues/6836),
-Luis Lavena described how the cost of expanding paths on Windows could
-also add up when an application loaded hundreds of files at startup.
+WEBrick is a good example of how those calls add up. In our
+[WEBrick benchmarks](bench/RESULTS.md#application-benchmarks), serving
+one CSS file took ten calls to `File.expand_path`.
 
 Even a few microseconds per call can matter in a loop. In our
 [Windows benchmarks](bench/RESULTS.md), expanding `foo/bar` 100,000 times
