@@ -15,8 +15,13 @@ require 'win32/xpath'
 ```
 
 ## Features
-* A 5x average performance boost over MRI's current method.
+* Native Windows path expansion.
 * Support for ~user expansion.
+
+## Development
+From a source checkout, run `bundle exec rake` to build the C extension and run
+the specs. Use `bundle exec rake spec:ffi` to test the optional Ruby FFI fallback.
+Run `bundle exec rake bench` to compare the extension with your Ruby installation.
 
 ## Known Issues
 * This library does not support drive-current paths for the 2nd argument.
@@ -34,10 +39,6 @@ syntax error. I do not know when or why it was added.
 
 Failure to convert short paths to long paths is irrelevant since that
 has nothing to do with relative versus absolute paths.
-
-One possible "real" issue is that on Windows 7 or earlier you will be
-limited to 260 character paths. This is a limitation of the shlwapi.h
-functions that I use internally.
 
 If you discover any other issues, please report them on the project
 page at https://github.com/djberg96/win32-xpath.

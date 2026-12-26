@@ -1,89 +1,30 @@
 require 'benchmark'
 
-MAX = 400000
-puts "\nOld File.expand_path"
+iterations = Integer(ENV.fetch('ITERATIONS', '100000'))
+cases = {
+  'relative' => ['foo/bar'],
+  'absolute' => ['C:/foo/bar'],
+  'UNC' => ['//foo/bar'],
+  'extra separators' => ['foo//bar///'],
+  'home' => ['~'],
+  'home with suffix' => ['~/documents'],
+  'empty' => [''],
+  'current directory' => ['.'],
+  'empty with base' => ['', '~'],
+  'relative with base' => ['foo', 'C:/temp'],
+  'parent with base' => ['../a', 'C:/temp/xxx'],
+  'long path' => ['a' * 1024]
+}
 
-Benchmark.bm(30) do |x|
-  x.report("expand_path('foo/bar')") do
-    str = "foo/bar"
-    MAX.times{ File.expand_path(str) }
-  end
-
-  x.report("expand_path('C:/foo/bar')") do
-    str = "C:/foo/bar"
-    MAX.times{ File.expand_path(str) }
-  end
-
-  x.report("expand_path('//foo/bar')") do
-    str = "//foo/bar"
-    MAX.times{ File.expand_path(str) }
-  end
-
-  x.report("expand_path('foo//bar///')") do
-    str = "foo//bar///"
-    MAX.times{ File.expand_path(str) }
-  end
-
-  x.report("expand_path('~')") do
-    str = "~"
-    MAX.times{ File.expand_path(str) }
-  end
-
-  x.report("expand_path('')") do
-    str = ""
-    MAX.times{ File.expand_path(str) }
-  end
-
-  x.report("expand_path('.')") do
-    str = "."
-    MAX.times{ File.expand_path(str) }
-  end
-
-  x.report("expand_path('', '~')") do
-    MAX.times{ File.expand_path('', '~') }
-  end
-end
-
-require 'win32/xpath'
-puts "\nNew File.expand_path\n"
-
-Benchmark.bm(30) do |x|
-  x.report("expand_path('foo/bar')") do
-    str = "foo/bar"
-    MAX.times{ File.expand_path(str) }
-  end
-
-  x.report("expand_path('C:/foo/bar')") do
-    str = "C:/foo/bar"
-    MAX.times{ File.expand_path(str) }
-  end
-
-  x.report("expand_path('//foo/bar')") do
-    str = "//foo/bar"
-    MAX.times{ File.expand_path(str) }
-  end
-
-  x.report("expand_path('foo//bar///')") do
-    str = "foo//bar///"
-    MAX.times{ File.expand_path(str) }
-  end
-
-  x.report("expand_path('~')") do
-    str = "~"
-    MAX.times{ File.expand_path(str) }
-  end
-
-  x.report("expand_path('')") do
-    str = ""
-    MAX.times{ File.expand_path(str) }
-  end
-
-  x.report("expand_path('.')") do
-    str = "."
-    MAX.times{ File.expand_path(str) }
-  end
-
-  x.report("expand_path('', '~')") do
-    MAX.times{ File.expand_path('', '~') }
+puts "#{RUBY_DESCRIPTION}\n#{iterations} calls per case"
+['Ruby', 'win32-xpath'].each do |implementation|
+  require 'win32/xpath' if implementation == 'win32-xpath'
+  puts "\n#{implementation}"
+  Benchmark.bm(22) do |benchmark|
+    cases.each do |label, args|
+      benchmark.report(label) do
+        iterations.times { File.expand_path(*args) }
+      end
+    end
   end
 end

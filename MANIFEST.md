@@ -1,9 +1,12 @@
 * bench/bench_win32_xpath.rb
 * CHANGES.md
 * certs/djberg96_pub.pem
+* ext/extconf.rb
+* ext/win32/xpath.c
 * Gemfile
 * lib/win32-xpath.rb
 * lib/win32/xpath.rb
+* lib/win32/xpath/ffi.rb
 * LICENSE
 * MANIFEST.md
 * Rakefile

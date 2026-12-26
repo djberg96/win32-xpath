@@ -1,10 +1,4 @@
 require 'mkmf'
 
-# Link required Windows libraries
-$LDFLAGS += ' -lshlwapi -ladvapi32'
-
-# Set compilation flags for Windows
-$CFLAGS += ' -DUNICODE -D_UNICODE'
-
-# Create the makefile
+abort 'advapi32 is required' unless have_library('advapi32')
 create_makefile('win32/xpath', 'win32')

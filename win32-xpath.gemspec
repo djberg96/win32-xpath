@@ -9,8 +9,10 @@ Gem::Specification.new do |spec|
   spec.homepage   = 'http://github.com/djberg96/win32-xpath'
   spec.summary    = 'Revamped File.expand_path for Windows'
   spec.test_file  = 'spec/win32_xpath_spec.rb'
-  spec.files      = Dir['lib/**/*', 'ext/**/*', 'spec/**/*', 'README.md', 'CHANGES.md', 'LICENSE', 'Rakefile', 'Gemfile'].reject{ |f| f.include?('git') }
+  spec.files      = Dir['lib/**/*.rb', 'ext/extconf.rb', 'ext/win32/*.c', 'spec/**/*.rb', 'bench/*.rb',
+                        'README.md', 'CHANGES.md', 'LICENSE', 'Rakefile', 'Gemfile']
   spec.cert_chain = Dir['certs/*']
+  spec.add_development_dependency('ffi', '~> 1.15')
   spec.add_development_dependency('rake')
   spec.add_development_dependency('rspec', '~> 3.11')
 
