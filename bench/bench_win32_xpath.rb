@@ -9,7 +9,8 @@ cases = {
   'UNC' => ['//foo/bar'],
   'extra separators' => ['foo//bar///'],
   'home' => ['~'],
-  'home with suffix' => ['~/documents'],
+  # Match the length of "documents" without depending on its on-disk case.
+  'home with suffix' => ['~/xpath-doc'],
   'empty' => [''],
   'current directory' => ['.'],
   'empty with base' => ['', '~'],
@@ -26,6 +27,14 @@ native = File.method(:expand_path)
 abort 'The extension did not replace File.expand_path' if core == native
 methods = [core, native]
 
+cases.each do |label, args|
+  ruby_path, native_path = methods.map { |method| method.call(*args) }
+  next if ruby_path == native_path
+
+  abort "Path results differ for #{label} (#{args.inspect})\n" \
+        "  Core Ruby: #{ruby_path.inspect}\n  C: #{native_path.inspect}"
+end
+
 STDOUT.sync = true
 puts RUBY_DESCRIPTION
 puts "Median microseconds per call over #{rounds} rounds of #{iterations} calls per case"
@@ -33,8 +42,6 @@ puts '| Case | Core Ruby | C | Core time / C |'
 puts '|---|---:|---:|---:|'
 
 cases.each do |label, args|
-  abort "Path results differ for #{label}" unless core.call(*args) == native.call(*args)
-
   samples = Array.new(methods.size) { [] }
   methods.each { |method| 100.times { method.call(*args) } }
   rounds.times do |round|

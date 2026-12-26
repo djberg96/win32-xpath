@@ -83,6 +83,8 @@ plus the wrappers.
 * This library does not support drive-current paths for the 2nd argument.
 * This library does not support alt-stream name autocorrection.
 * This library does not convert short paths to long paths.
+* The extension preserves the case you type. Core Ruby on Windows may use
+  the on-disk spelling of an existing file or directory instead.
 
 It is very unlikely you will ever be affected by any of these things.
 Drive-current paths are a relic of DOS 1.0, but even so this library

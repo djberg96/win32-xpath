@@ -58,6 +58,10 @@ that the methods are distinct and verifies that their returned paths agree
 for each input. Named-user expansion (`~user`) is excluded because core Ruby
 on this Windows installation raised `ArgumentError` for the current account.
 
+The current two-way benchmark uses `~/xpath-doc` for the home suffix
+case. The original `~/documents` could resolve to `~/Documents` in core Ruby
+when that directory existed. The extension preserves the supplied spelling.
+
 Each method gets 100 warm-up calls per case. The benchmark rotates the order
 of the three methods between rounds and runs `GC.start` before each timed
 batch. It uses a monotonic clock and includes the loop, method dispatch and
